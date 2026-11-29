@@ -29,6 +29,9 @@ export class OsuInstance extends AbstractInstance {
         if (isSomtumStable(this.process)) {
             this.isSomtumClient = true;
             this.memory.useScanPatterns(SOMTUM_STABLE_PATTERNS);
+            // The chat-open checker's default signature doesn't match our recompile; it only
+            // pauses overlay updates while chat is open, so let it stay unresolved (read guarded).
+            this.memory.markPatternOptional('chatCheckerPtr');
             this.memory.gamemodeBaseOffset = SOMTUM_GAMEMODE_BASE_OFFSET;
             this.path = resolveSomtumDataDir(this.process, this.path);
             wLogger.info(

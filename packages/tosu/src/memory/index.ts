@@ -35,6 +35,16 @@ export abstract class AbstractMemory<M extends Record<string, number>> {
 
     private leaderStart: number = 0x8;
 
+    /** Patterns allowed to resolve to 0 without failing checkIsBasesValid. Used for a build
+     * whose code differs enough that a non-essential signature (e.g. the chat-open checker on
+     * somtum.fun's recompiled Somtum.Client) can't be found; the feature degrades, scanning
+     * still succeeds. */
+    protected optionalPatterns: Set<string> = new Set();
+
+    markPatternOptional(key: keyof M): void {
+        this.optionalPatterns.add(key as string);
+    }
+
     constructor(process: Process, instance: AbstractInstance) {
         this.process = process;
 
@@ -69,7 +79,9 @@ export abstract class AbstractMemory<M extends Record<string, number>> {
                 `checkIsBasesValid ${entry[0]}: ${entry[1].toString(16).toUpperCase()} %${ClientType[this.game.client]}%`
             )
         );
-        return !Object.values(this.patterns).some((base) => base === 0);
+        return !Object.entries(this.patterns).some(
+            ([key, base]) => base === 0 && !this.optionalPatterns.has(key)
+        );
     }
 
     setPattern(key: keyof M, val: M[keyof M]): boolean {

@@ -807,9 +807,14 @@ export class StableMemory extends AbstractMemory<OsuPatternData> {
             ]);
 
             const menuMods = this.process.readPointer(menuModsPtr);
-            const chatStatus = this.process.readByte(
-                this.process.readInt(chatCheckerPtr)
-            );
+            // chatCheckerPtr can be 0 on a build where its signature wasn't found (optional);
+            // treat chat as closed rather than dereferencing a null pointer.
+            const chatStatus =
+                chatCheckerPtr === 0
+                    ? 0
+                    : this.process.readByte(
+                          this.process.readInt(chatCheckerPtr)
+                      );
             const isWatchingReplay =
                 this.process.readByte(
                     this.process.readInt(canRunSlowlyAddr + 0x46)
