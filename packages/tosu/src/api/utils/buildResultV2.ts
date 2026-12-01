@@ -137,7 +137,13 @@ export const buildResult = (instanceManager: InstanceManager): ApiAnswer => {
             focused: instanceManager.gameFocused,
             paused: global.paused
         },
-        client: ClientType[osuInstance.client],
+        client: osuInstance.isTumThai
+            ? osuInstance.isTumThaiDev
+                ? 'tumthai-dev'
+                : 'tumthai'
+            : osuInstance.isSomtumClient
+              ? 'somtum-stable'
+              : ClientType[osuInstance.client],
         server: osuInstance.customServerEndpoint ?? 'ppy.sh',
         state: {
             number: global.status,

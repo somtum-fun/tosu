@@ -14,6 +14,7 @@ import path from 'path';
 
 import localOffsets from '@/assets/offsets.json';
 import { LazerMemory } from '@/memory/lazer';
+import { isTumThai, isTumThaiDev } from '@/somtum/tumthai';
 
 import { AbstractInstance } from '.';
 
@@ -24,6 +25,15 @@ export class LazerInstance extends AbstractInstance {
     constructor(pid: number) {
         super(pid, Bitness.x64);
         this.memory = new LazerMemory(this.process, this);
+
+        // TumThai / TumThai!Next are lazer-shaped: same memory layout, different server. Mark
+        // the instance so downstream (server pp routing, logs, dashboard labelling) can tell.
+        if (isTumThai(this.process)) {
+            this.isTumThai = true;
+            this.isTumThaiDev = isTumThaiDev(this.process);
+            const label = this.isTumThaiDev ? 'TumThai!Next' : 'TumThai';
+            wLogger.info(`%LAZER% ${label} client detected, pid=${this.pid}`);
+        }
     }
 
     override async initiate() {

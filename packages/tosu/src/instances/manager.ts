@@ -15,6 +15,10 @@ import { Process } from 'tsprocess';
 
 import type { AbstractInstance } from '@/instances';
 import { SOMTUM_STABLE_PROCESS_NAMES } from '@/somtum';
+import {
+    TUMTHAI_PROCESS_NAMES,
+    TUMTHAI_PROCESS_NAMES_LINUX
+} from '@/somtum/tumthai';
 
 import { LazerInstance } from './lazerInstance';
 import { OsuInstance } from './osuInstance';
@@ -78,10 +82,14 @@ export class InstanceManager {
                 'osulazer.exe',
                 // somtum.fun's own stable build (Somtum.Client, stable40 + cuttingedge). On Linux
                 // (Wine) /proc/<pid>/comm cuts names at 15 chars: "somtum-stable.e" still matches.
-                ...SOMTUM_STABLE_PROCESS_NAMES
+                ...SOMTUM_STABLE_PROCESS_NAMES,
+                // TumThai / TumThai!Next (our lazer fork). On Windows they're exes; on Linux the
+                // AppImage launches an inner binary — matched by substring on /proc/<pid>/comm.
+                ...TUMTHAI_PROCESS_NAMES
             ]);
 
             let lazerOnLinux = false;
+            const tumThaiPids = new Set<number>();
 
             if (osuProcesses.length > 0 && process.platform === 'linux') {
                 /* Fix for osu tournament, like osu! -spectateclient 2, wtf btw? */
@@ -94,6 +102,17 @@ export class InstanceManager {
                 lazerOnLinux = true;
             }
 
+            // TumThai is always lazer-shaped (64-bit .NET); on Linux the AppImage runs under a
+            // name that doesn't match "osu!", so flag each TumThai pid separately so the
+            // isLazer guard below can route it to LazerInstance even without the Linux fallback.
+            if (process.platform === 'linux') {
+                for (const pid of Process.findProcesses(
+                    TUMTHAI_PROCESS_NAMES_LINUX
+                )) {
+                    tumThaiPids.add(pid);
+                }
+            }
+
             for (const processId of osuProcesses || []) {
                 if (processId in this.osuInstances) {
                     // dont deploy not needed instances
@@ -103,7 +122,10 @@ export class InstanceManager {
                 const isLazer =
                     (Process.isProcess64bit(processId) &&
                         process.platform !== 'linux') ||
-                    lazerOnLinux;
+                    lazerOnLinux ||
+                    // On Linux the generic "no osu!.exe → treat as lazer" fallback misses
+                    // TumThai (AppImage doesn't name itself osu!), so match by pid directly.
+                    tumThaiPids.has(processId);
 
                 const cmdLine = Process.getProcessCommandLine(processId);
 

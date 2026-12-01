@@ -61,6 +61,10 @@ export abstract class AbstractInstance {
     isTourneySpectator: boolean = false;
     /** somtum.fun's own stable build (Somtum.Client). */
     isSomtumClient: boolean = false;
+    /** somtum.fun's lazer fork (TumThai / TumThai!Next). */
+    isTumThai: boolean = false;
+    /** Dev build of the lazer fork (TumThai!Next / blueskychan.dev route). */
+    isTumThaiDev: boolean = false;
 
     ipcId: number = 0;
 
