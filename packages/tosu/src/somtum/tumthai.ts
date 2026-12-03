@@ -20,13 +20,22 @@
 import { wLogger } from '@tosu/common';
 import type { Process } from 'tsprocess';
 
-/** The two streams' top-level executable names on Windows. */
-export const TUMTHAI_PROCESS_NAMES_WIN32 = ['TumThai.exe', 'TumThaiDev.exe'];
+/** Windows executable names. tsprocess compares them exactly (case-sensitive) with the snapshot's
+ * exe name. Every Velopack install (TumThai, TumThai Dev, the freedomdive flavour, TumThai!Next)
+ * runs the game as `<install>\current\tumthai.exe`; the top-level `TumThai*.exe` is only the stub
+ * that starts it. The capitalised names are kept for older builds. */
+export const TUMTHAI_PROCESS_NAMES_WIN32 = [
+    'tumthai.exe',
+    'TumThai.exe',
+    'TumThaiDev.exe'
+];
 
 /** Linux process names. `/proc/<pid>/comm` is cut to 15 chars; the AppImage wrapper launches
  * the inner binary under one of these names. tsprocess matches by substring, so the short
  * forms catch any longer variant. */
 export const TUMTHAI_PROCESS_NAMES_LINUX = [
+    // the AppImage / tarball binary is usr/bin/tumthai (comm "tumthai"); matching is case-sensitive
+    'tumthai',
     'TumThai',
     'TumThaiDev',
     'TumThai.AppImage'
