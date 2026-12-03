@@ -61,7 +61,8 @@ export async function runOverlay(): Promise<ChildProcess | Error> {
             await mkdir(gameOverlayPath, { recursive: true });
 
             const request = await fetch(
-                `https://api.github.com/repos/tosuapp/tosu/releases/tags/v${context.currentVersion}`
+                // somtum.fun: our releases carry the matching overlay (upstream has no somtum tags)
+                `https://api.github.com/repos/somtum-fun/tosu/releases/tags/v${context.currentVersion}`
             );
             const json = (await request.json()) as any;
             const {
