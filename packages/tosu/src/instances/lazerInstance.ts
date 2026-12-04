@@ -11,10 +11,16 @@ import {
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
+import { Process } from 'tsprocess';
 
 import localOffsets from '@/assets/offsets.json';
 import { LazerMemory } from '@/memory/lazer';
-import { isTumThai, isTumThaiDev } from '@/somtum/tumthai';
+import {
+    defaultTumThaiServer,
+    isTumThai,
+    isTumThaiDev,
+    isTumThaiFreedomdive
+} from '@/somtum/tumthai';
 
 import { AbstractInstance } from '.';
 
@@ -26,14 +32,66 @@ export class LazerInstance extends AbstractInstance {
         super(pid, Bitness.x64);
         this.memory = new LazerMemory(this.process, this);
 
-        // TumThai / TumThai!Next are lazer-shaped: same memory layout, different server. Mark
+        // TumThai / TumThai!Next are lazer-shaped with bundled .NET 10 / .NET 11 offsets. Mark
         // the instance so downstream (server pp routing, logs, dashboard labelling) can tell.
         if (isTumThai(this.process)) {
             this.isTumThai = true;
             this.isTumThaiDev = isTumThaiDev(this.process);
-            const label = this.isTumThaiDev ? 'TumThai!Next' : 'TumThai';
-            wLogger.info(`%LAZER% ${label} client detected, pid=${this.pid}`);
+            this.customServerEndpoint = defaultTumThaiServer(this.process);
+            this.isTumThaiNext = this.detectTumThaiNextSync();
+            this.memory.configureTumThai(this.isTumThaiNext);
+            // Allow start() to proceed even if OsuGame hasn't allocated yet or stream fallback is needed;
+            // updateGameBaseAddress() verifies GameBase via vtable across both .NET 10 and .NET 11 profiles.
+            this.memory.markPatternOptional('scalingContainerTargetDrawSize');
+            const label = isTumThaiFreedomdive(this.process)
+                ? 'TumThai Freedomdive'
+                : this.isTumThaiDev
+                  ? 'TumThai Dev'
+                  : 'TumThai';
+            wLogger.info(
+                `%LAZER% ${label}${this.isTumThaiNext ? ' (Next/.NET 11)' : ''} client detected, pid=${this.pid}`
+            );
         }
+    }
+
+    private detectTumThaiNextSync(): boolean {
+        const dirs: string[] = [];
+        if (process.platform === 'win32') {
+            try {
+                dirs.push(path.dirname(this.process.getProcessPath()));
+            } catch {
+                // ignore
+            }
+        } else if (process.platform === 'linux') {
+            try {
+                const exe = fs.readlinkSync(`/proc/${this.pid}/exe`);
+                dirs.push(
+                    path.join(`/proc/${this.pid}/root`, path.dirname(exe))
+                );
+                dirs.push(path.dirname(exe));
+            } catch {
+                // ignore
+            }
+        }
+        if (this.path) dirs.push(this.path);
+
+        for (const dir of dirs) {
+            if (!dir) continue;
+            try {
+                const rcPath = path.join(dir, 'tumthai.runtimeconfig.json');
+                if (fs.existsSync(rcPath)) {
+                    const rc = JSON.parse(fs.readFileSync(rcPath, 'utf-8'));
+                    const tfm = String(
+                        rc?.runtimeOptions?.tfm ?? ''
+                    ).toLowerCase();
+                    if (tfm.startsWith('net11')) return true;
+                    if (tfm.startsWith('net10')) return false;
+                }
+            } catch {
+                // try next dir
+            }
+        }
+        return false;
     }
 
     override async initiate() {
@@ -50,11 +108,29 @@ export class LazerInstance extends AbstractInstance {
                 await sleep(waitMs);
             }
 
+            if (
+                this.isDestroyed ||
+                !Process.isProcessExist(this.process.handle)
+            ) {
+                return;
+            }
+
             const cacheFolder = getCachePath();
             if (!fs.existsSync(cacheFolder))
                 await fsp.mkdir(cacheFolder, { recursive: true });
 
             this.version = (await this.getOsuVersion()) as typeof this.version;
+
+            if (this.isTumThai) {
+                this.memory.configureTumThai(this.isTumThaiNext);
+                wLogger.info(
+                    `%LAZER% Using bundled ${this.isTumThaiNext ? 'TumThai!Next (.NET 11)' : 'TumThai (.NET 10)'} offsets for version %${this.version || 'tumthai'}%`
+                );
+
+                this.regularDataLoop();
+                this.preciseDataLoop();
+                return;
+            }
 
             if (!this.version) {
                 wLogger.error(
@@ -224,6 +300,26 @@ export class LazerInstance extends AbstractInstance {
                 if (!global.gameFolder) {
                     global.setGameFolder(this.path);
                     global.setSongsFolder(global.memorySongsFolder);
+                    if (
+                        this.isTumThai &&
+                        this.customServerEndpoint === 'somtum.fun' &&
+                        global.memorySongsFolder
+                    ) {
+                        if (
+                            /tumthaifreedomdive|osu-tumthai-freedomdive/i.test(
+                                global.memorySongsFolder
+                            )
+                        ) {
+                            this.customServerEndpoint = 'freedomdive.dev';
+                        } else if (
+                            /tumthaidev|osu-tumthai-dev/i.test(
+                                global.memorySongsFolder
+                            )
+                        ) {
+                            this.isTumThaiDev = true;
+                            this.customServerEndpoint = 'blueskychan.dev';
+                        }
+                    }
                 }
 
                 // update important data before doing rest
@@ -394,39 +490,141 @@ export class LazerInstance extends AbstractInstance {
         }
     }
 
-    async getOsuVersion() {
-        const rootPath = await this.process.getRootPath();
-        let osuDepsJson = {
-            libraries: {}
-        };
-        try {
-            const filePath = path.join(rootPath, 'osu!.deps.json');
+    private async readRuntimeTextFile(
+        rootPath: string,
+        fallbackRootPath: string,
+        fileName: string
+    ): Promise<string | null> {
+        const isRoot = process.platform === 'linux' && process.getuid?.() === 0;
+
+        for (const baseDir of [rootPath, fallbackRootPath]) {
+            if (!baseDir) continue;
+            const filePath = path.join(baseDir, fileName);
             const isAppImage =
                 process.platform === 'linux' &&
-                rootPath.includes('/tmp/.mount_');
-            const isRoot =
-                process.platform === 'linux' && process.getuid?.() === 0;
-
-            const osuDepsRaw =
-                isRoot && isAppImage
+                filePath.includes('/tmp/.mount_');
+            try {
+                return isRoot && isAppImage
                     ? await this.process.readFileAsOwner(filePath)
                     : await fsp.readFile(filePath, 'utf-8');
+            } catch {
+                // try next candidate path
+            }
+        }
 
-            osuDepsJson = JSON.parse(osuDepsRaw);
+        return null;
+    }
+
+    async getOsuVersion() {
+        let rootPath = '';
+        let fallbackRootPath = '';
+        try {
+            rootPath = await this.process.getRootPath();
         } catch {
+            // handled via fallbackRootPath below on Linux
+        }
+
+        if (process.platform === 'linux') {
+            try {
+                const exePath = await fsp.readlink(`/proc/${this.pid}/exe`);
+                fallbackRootPath = path.dirname(exePath);
+            } catch {
+                // ignore if /proc/<pid>/exe isn't readable
+            }
+        }
+
+        let osuDepsJson: { libraries: Record<string, unknown> } = {
+            libraries: {}
+        };
+        const depsCandidates = this.isTumThai
+            ? [
+                  'tumthai.deps.json',
+                  'TumThai.deps.json',
+                  'TumThaiDev.deps.json',
+                  'TumThaiFreedomdive.deps.json',
+                  'osu!.deps.json'
+              ]
+            : ['osu!.deps.json', 'tumthai.deps.json'];
+
+        let foundDeps = false;
+        for (const depsName of depsCandidates) {
+            const raw = await this.readRuntimeTextFile(
+                rootPath,
+                fallbackRootPath,
+                depsName
+            );
+            if (raw !== null) {
+                try {
+                    osuDepsJson = JSON.parse(raw);
+                    foundDeps = true;
+                    break;
+                } catch {
+                    // malformed json, try next
+                }
+            }
+        }
+
+        if (!foundDeps) {
             wLogger.error("Can't read osu dependencies");
         }
 
+        if (this.isTumThai) {
+            for (const rcName of [
+                'tumthai.runtimeconfig.json',
+                'TumThai.runtimeconfig.json',
+                'osu!.runtimeconfig.json'
+            ]) {
+                const rcRaw = await this.readRuntimeTextFile(
+                    rootPath,
+                    fallbackRootPath,
+                    rcName
+                );
+                if (rcRaw !== null) {
+                    try {
+                        const rc = JSON.parse(rcRaw);
+                        const tfm = String(
+                            rc?.runtimeOptions?.tfm ?? ''
+                        ).toLowerCase();
+                        if (tfm.startsWith('net11')) {
+                            this.isTumThaiNext = true;
+                        }
+                    } catch {
+                        // ignore runtimeconfig parse error
+                    }
+                    break;
+                }
+            }
+        }
+
         const osuLib =
-            Object.keys(osuDepsJson.libraries).find((key) =>
-                key.startsWith('osu!/')
+            Object.keys(osuDepsJson.libraries).find(
+                (key) =>
+                    key.startsWith('osu!/') ||
+                    key.toLowerCase().startsWith('tumthai/')
             ) || '';
         try {
-            // key example: osu!/2026.525.0-lazer | osu!/2026.518.0-tachyon
-            const osuVersion = osuLib.slice(
-                osuLib.indexOf('/') + 1,
-                osuLib.indexOf('-')
-            );
+            if (!osuLib.includes('/')) {
+                return '';
+            }
+
+            // key examples:
+            //   osu!/2026.525.0-lazer | osu!/2026.518.0-tachyon
+            //   tumthai/2026.1204.7   | tumthai/2026.1204.7-next
+            const rawVersion = osuLib.slice(osuLib.indexOf('/') + 1);
+            if (this.isTumThai) {
+                if (
+                    rawVersion.endsWith('-next') ||
+                    /-next\b/i.test(rawVersion)
+                ) {
+                    this.isTumThaiNext = true;
+                }
+                wLogger.info(`Detected TumThai version: %${rawVersion}%`);
+                return rawVersion;
+            }
+
+            const dashIndex = rawVersion.indexOf('-');
+            const osuVersion =
+                dashIndex === -1 ? rawVersion : rawVersion.slice(0, dashIndex);
 
             wLogger.info(`Detected osu! version: %${osuVersion}%`);
             return osuVersion;

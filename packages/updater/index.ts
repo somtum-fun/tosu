@@ -41,6 +41,51 @@ const deleteNotLocked = async (filePath: string) => {
  * somtum-stable.exe support and somtum pp). */
 const UPDATE_REPOSITORY = 'somtum-fun/tosu';
 
+function parseSemverParts(raw: string) {
+    const cleaned = raw.trim().replace(/^v/i, '');
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(cleaned);
+    if (!m) return null;
+    return {
+        major: Number(m[1]),
+        minor: Number(m[2]),
+        patch: Number(m[3]),
+        pre: m[4] ? m[4].split('.') : []
+    };
+}
+
+/** True only when `candidate` is strictly newer than `current` (prevents downgrading
+ * e.g. 4.26.3-somtum.3 -> 4.26.3-somtum.2 before a new release is published). */
+function isNewerVersion(candidate: string, current: string): boolean {
+    const a = parseSemverParts(candidate);
+    const b = parseSemverParts(current);
+    if (!a || !b) {
+        return !candidate.includes(current);
+    }
+    if (a.major !== b.major) return a.major > b.major;
+    if (a.minor !== b.minor) return a.minor > b.minor;
+    if (a.patch !== b.patch) return a.patch > b.patch;
+    // Release > prerelease for same x.y.z
+    if (a.pre.length === 0 && b.pre.length === 0) return false;
+    if (a.pre.length === 0) return true;
+    if (b.pre.length === 0) return false;
+
+    const len = Math.max(a.pre.length, b.pre.length);
+    for (let i = 0; i < len; i++) {
+        if (i >= a.pre.length) return false;
+        if (i >= b.pre.length) return true;
+        const ai = a.pre[i];
+        const bi = b.pre[i];
+        if (ai === bi) continue;
+        const an = /^\d+$/.test(ai) ? Number(ai) : NaN;
+        const bn = /^\d+$/.test(bi) ? Number(bi) : NaN;
+        if (!Number.isNaN(an) && !Number.isNaN(bn)) return an > bn;
+        if (!Number.isNaN(an)) return false;
+        if (!Number.isNaN(bn)) return true;
+        return ai > bi;
+    }
+    return false;
+}
+
 export const checkUpdates = async (from: 'autoUpdater' | 'startup') => {
     wLogger.info('Checking for updates...');
 
@@ -81,9 +126,8 @@ export const checkUpdates = async (from: 'autoUpdater' | 'startup') => {
             }[];
         } = json;
 
-        context.updateVersion = versionName || context.currentVersion;
-
         if (versionName === null || versionName === undefined) {
+            context.updateVersion = context.currentVersion;
             wLogger.info(
                 `Failed to check updates for version %v${context.currentVersion}%`
             );
@@ -91,11 +135,14 @@ export const checkUpdates = async (from: 'autoUpdater' | 'startup') => {
             return new Error('Version the same');
         }
 
+        const hasNewer =
+            !context.currentVersion.includes('-forced') &&
+            isNewerVersion(versionName, context.currentVersion);
+
+        context.updateVersion = hasNewer ? versionName : context.currentVersion;
+
         if (from === 'startup') {
-            if (
-                versionName.includes(context.currentVersion) ||
-                context.currentVersion.includes('-forced')
-            )
+            if (!hasNewer)
                 wLogger.info(
                     `You're using the latest version (%v${context.currentVersion}%)`
                 );
@@ -128,8 +175,8 @@ export const autoUpdater = async (
 
         const { assets, versionName } = check;
         if (
-            versionName.includes(context.currentVersion) ||
-            context.currentVersion.includes('-forced')
+            context.currentVersion.includes('-forced') ||
+            !isNewerVersion(versionName, context.currentVersion)
         ) {
             wLogger.info(
                 `You're using the latest version (%v${context.currentVersion}%)`

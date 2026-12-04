@@ -46,6 +46,15 @@ import type {
     IUser,
     ScanPatterns
 } from '@/memory/types';
+import tumthaiNextOffsets from '@/somtum/offsets-tumthai-next.json';
+import tumthaiOffsets from '@/somtum/offsets-tumthai.json';
+import {
+    TUMTHAI_HIT_CIRCLE_BASE_SIZE,
+    TUMTHAI_NET10_SCAN_PATTERN,
+    TUMTHAI_NET11_SCAN_PATTERN,
+    TUMTHAI_SLIDER_HEAD_BASE_SIZE,
+    applyTumThaiModCategories
+} from '@/somtum/tumthai';
 import type { ITourneyManagerChatItem } from '@/states/tourney';
 import type {
     KeyOverlayButton,
@@ -483,10 +492,17 @@ export class LazerMemory extends AbstractMemory<LazerPatternData> {
         4: 7
     };
 
-    @measureTime
-    private updateGameBaseAddress() {
-        const oldAddress = this.gameBaseAddress;
+    private isTumThaiNextProfile: boolean = false;
 
+    configureTumThai(isNext: boolean) {
+        this.isTumThaiNextProfile = isNext;
+        this.offsets = isNext ? tumthaiNextOffsets : tumthaiOffsets;
+        this.scanPatterns.scalingContainerTargetDrawSize.pattern = isNext
+            ? TUMTHAI_NET11_SCAN_PATTERN
+            : TUMTHAI_NET10_SCAN_PATTERN;
+    }
+
+    private tryResolveGameBase(): boolean {
         const scanPattern = this.scanPatterns.scalingContainerTargetDrawSize;
         const candidates = this.process.scanAll(
             scanPattern.pattern,
@@ -503,18 +519,42 @@ export class LazerMemory extends AbstractMemory<LazerPatternData> {
 
             this.setPattern('scalingContainerTargetDrawSize', anchor);
             this.gameBaseAddress = gameBaseAddress;
+            return true;
+        }
 
+        return false;
+    }
+
+    @measureTime
+    private updateGameBaseAddress() {
+        const oldAddress = this.gameBaseAddress;
+
+        if (this.tryResolveGameBase()) {
             wLogger.debug(
                 `%${ClientType[this.game.client]}%`,
                 `GameBase address updated: %${oldAddress?.toString(16)}% => %${this.gameBaseAddress.toString(16)}%`
             );
-
             return;
+        }
+
+        // Fallback if TumThai's .NET 10 vs .NET 11 stream could not be read from disk
+        if (this.game.isTumThai) {
+            const fallbackNext = !this.isTumThaiNextProfile;
+            this.configureTumThai(fallbackNext);
+            if (this.tryResolveGameBase()) {
+                (this.game as LazerInstance).isTumThaiNext = fallbackNext;
+                wLogger.info(
+                    `%LAZER% Switched to ${fallbackNext ? 'TumThai!Next (.NET 11)' : 'TumThai (.NET 10)'} offsets via GameBase vtable match`
+                );
+                return;
+            }
+            // Restore configured profile if startup hasn't allocated OsuGame yet
+            this.configureTumThai(!fallbackNext);
         }
 
         wLogger.error(
             `%${ClientType[this.game.client]}%`,
-            `Failed to resolve GameBase from %${candidates.length}% candidate(s)`
+            `Failed to resolve GameBase`
         );
     }
 
@@ -1349,16 +1389,20 @@ export class LazerMemory extends AbstractMemory<LazerPatternData> {
 
         const categories = structuredClone(ModsCategories);
 
-        const version = this.game.version.replaceAll('.', '');
-        if (isRealNumber(version) && +version <= 20261190) {
-            categories[Rulesets.osu].funCategory.splice(7, 0, 'TC');
-            categories[Rulesets.osu].diffIncreasingCategory.splice(6, 1);
-            wLogger.debug(
-                'lazer',
-                this.pid,
-                'initModMapping',
-                `Apply mods order fix`
-            );
+        if (this.game.isTumThai) {
+            applyTumThaiModCategories(categories);
+        } else {
+            const version = this.game.version.split('-')[0].replaceAll('.', '');
+            if (isRealNumber(version) && +version <= 20261190) {
+                categories[Rulesets.osu].funCategory.splice(7, 0, 'TC');
+                categories[Rulesets.osu].diffIncreasingCategory.splice(6, 1);
+                wLogger.debug(
+                    'lazer',
+                    this.pid,
+                    'initModMapping',
+                    `Apply mods order fix`
+                );
+            }
         }
 
         for (const [category, mods] of Object.entries(categories[gamemode])) {
@@ -2249,8 +2293,12 @@ export class LazerMemory extends AbstractMemory<LazerPatternData> {
 
     private readOsuHit(address: number, object: number): number | undefined {
         // These might potentially change
-        const sliderHeadCircleBaseSize = 0xe8;
-        const hitCircleBaseSize = 0xe0;
+        const sliderHeadCircleBaseSize = this.game.isTumThai
+            ? TUMTHAI_SLIDER_HEAD_BASE_SIZE
+            : 0xe8;
+        const hitCircleBaseSize = this.game.isTumThai
+            ? TUMTHAI_HIT_CIRCLE_BASE_SIZE
+            : 0xe0;
 
         const type = this.process.readIntPtr(object);
         const baseSize = this.process.readInt(type + 0x4);

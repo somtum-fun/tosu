@@ -63,8 +63,10 @@ export abstract class AbstractInstance {
     isSomtumClient: boolean = false;
     /** somtum.fun's lazer fork (TumThai / TumThai!Next). */
     isTumThai: boolean = false;
-    /** Dev build of the lazer fork (TumThai!Next / blueskychan.dev route). */
+    /** Dev build of the lazer fork (TumThaiDev / blueskychan.dev route). */
     isTumThaiDev: boolean = false;
+    /** Next stream of the lazer fork (TumThai!Next on .NET 11). */
+    isTumThaiNext: boolean = false;
 
     ipcId: number = 0;
 

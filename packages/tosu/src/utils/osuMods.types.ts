@@ -113,7 +113,9 @@ export type ModsAcronyms =
     | 'FF'
     | 'SW'
     | 'SR'
-    | 'MF';
+    | 'MF'
+    | 'DR'
+    | 'RF';
 
 export const ModsOrder: {
     [key: string]: number;
@@ -672,6 +674,14 @@ export interface MF {
     acronym: 'MF';
 }
 
+export interface DR {
+    acronym: 'DR';
+}
+
+export interface RF {
+    acronym: 'RF';
+}
+
 export type Mod =
     | EZ
     | NF
@@ -732,4 +742,6 @@ export type Mod =
     | SW
     | BM
     | SR
-    | MF;
+    | MF
+    | DR
+    | RF;
