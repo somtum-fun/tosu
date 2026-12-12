@@ -85,8 +85,10 @@ interface BeatmapPPCurrentAttributes {
     stars: number;
     pp: number;
     fcPP: number;
+    currentFcPP: number;
     maxAchieved: number;
     maxAchievable: number;
+    remainingCombo: number;
 }
 
 interface BeatmapPPTimings {
@@ -135,7 +137,9 @@ export class BeatmapPP extends AbstractState {
         pp: 0.0,
         maxAchieved: 0.0,
         maxAchievable: 0.0,
-        fcPP: 0.0
+        fcPP: 0.0,
+        currentFcPP: 0.0,
+        remainingCombo: 0.0
     };
 
     currPPAttributes: BeatmapPPAttributes = {
@@ -228,7 +232,9 @@ export class BeatmapPP extends AbstractState {
             pp: 0.0,
             maxAchieved: 0.0,
             maxAchievable: 0.0,
-            fcPP: 0.0
+            fcPP: 0.0,
+            currentFcPP: 0.0,
+            remainingCombo: 0.0
         };
         this.currPPAttributes = {
             ppAccuracy: 0.0,
@@ -293,7 +299,9 @@ export class BeatmapPP extends AbstractState {
             pp: 0.0,
             maxAchieved: 0.0,
             maxAchievable: 0.0,
-            fcPP: this.ppAcc[100] || 0.0
+            fcPP: this.ppAcc[100] || 0.0,
+            currentFcPP: 0.0,
+            remainingCombo: 0.0
         };
 
         this.currPPAttributes = {
